@@ -1912,6 +1912,18 @@ dmn_ctrl_run(Arena *arena, DMN_CtrlCtx *ctx, DMN_RunCtrls *ctrls)
                       {
                         // rjf: unpack probe arguments
                         LNX_DMN_Probe *probe = process->ctx->probes[probe_kind];
+                        
+                        // the trap replaced _dl_debug_state's ret: return to the caller
+                        if(str8_match(probe->provider, str8_lit("raddbg_rendezvous"), 0))
+                        {
+                          U64 sp = arch_sp_from_reg_block(arch_info, thread->reg_block);
+                          U64 return_vaddr = 0;
+                          if(lnx_dmn_read(process->fd, r1u64(sp, sp + sizeof(return_vaddr)), &return_vaddr) == sizeof(return_vaddr))
+                          {
+                            arch_reg_block_write_sp(arch_info, thread->reg_block, sp + sizeof(return_vaddr));
+                            lnx_dmn_thread_write_ip(thread, return_vaddr);
+                          }
+                        }
                         U64 name_space_id = 0;
                         U64 addr = 0;
                         stap_read_arg_u(probe->args.v[0], process->ctx->arch, thread->reg_block, lnx_dmn_stap_memory_read, process, &name_space_id);
@@ -2635,6 +2647,7 @@ dmn_ctrl_run(Arena *arena, DMN_CtrlCtx *ctx, DMN_RunCtrls *ctrls)
             
             //- rjf: compute rdebug vaddr
             U64 rdebug_vaddr = 0;
+            U64 dl_debug_state_vaddr = 0;
             if(dl_class != ELF_Class_None)
             {
               Temp scratch = scratch_begin(&arena, 1);
@@ -2819,8 +2832,15 @@ dmn_ctrl_run(Arena *arena, DMN_CtrlCtx *ctx, DMN_RunCtrls *ctrls)
                     }
                   }
                   
+                  // _dl_debug_state -> the rendezvous function, for a dynamic
+                  // loader without SystemTap probes
+                  if(str8_match(symbol_name, s("_dl_debug_state"), 0) && ELF_ST_TYPE(symbol.st_info) == ELF_SymType_Func)
+                  {
+                    dl_debug_state_vaddr = dl_rebase + symbol.st_value;
+                  }
+                  
                   temp_end(temp);
-                  if(got_rdebug)
+                  if(rdebug_vaddr != 0 && dl_debug_state_vaddr != 0)
                   {
                     break;
                   }
@@ -3107,6 +3127,39 @@ dmn_ctrl_run(Arena *arena, DMN_CtrlCtx *ctx, DMN_RunCtrls *ctrls)
                       break;
                     }
                   }
+                }
+              }
+              
+              // glibc built without SystemTap probes (NixOS) gives no
+              // init_complete probe, so no shared library would ever be
+              // reported. The dynamic loader calls _dl_debug_state (an empty
+              // function: endbr64; ret) whenever its link map is consistent;
+              // a trap on its ret, with r_debug as the argument, works as
+              // init_complete. The trap handler emulates the ret.
+              if(known_probes[LNX_DMN_ProbeKind_InitComplete] == 0 && arch == Arch_x64 && rdebug_vaddr != 0 && dl_debug_state_vaddr != 0)
+              {
+                U8 code[5] = {0};
+                lnx_dmn_read(new_process->fd, r1u64(dl_debug_state_vaddr, dl_debug_state_vaddr + sizeof(code)), code);
+                U64 ret_vaddr = 0;
+                if(code[0] == 0xc3) { ret_vaddr = dl_debug_state_vaddr; }
+                else if(code[0] == 0xf3 && code[1] == 0x0f && code[2] == 0x1e && code[3] == 0xfa && code[4] == 0xc3) { ret_vaddr = dl_debug_state_vaddr + 4; }
+                if(ret_vaddr != 0)
+                {
+                  LNX_DMN_Probe *probe = push_array(ctx_arena, LNX_DMN_Probe, 1);
+                  probe->provider   = str8_lit("raddbg_rendezvous");
+                  probe->name       = str8_lit("init_complete");
+                  probe->args.count = 2;
+                  probe->args.v     = push_array(ctx_arena, STAP_Arg, 2);
+                  for EachIndex(arg_idx, 2)
+                  {
+                    probe->args.v[arg_idx].kind       = STAP_ArgKind_Imm;
+                    probe->args.v[arg_idx].value_type = STAP_ArgValueType_U;
+                    probe->args.v[arg_idx].value_size = 8;
+                  }
+                  probe->args.v[0].imm = 0; // LM_ID_BASE
+                  probe->args.v[1].imm = rdebug_vaddr;
+                  probe->pc = ret_vaddr;
+                  known_probes[LNX_DMN_ProbeKind_InitComplete] = probe;
                 }
               }
               
