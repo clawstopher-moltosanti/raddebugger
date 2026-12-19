@@ -372,6 +372,10 @@ sock_session_open(U16 port, SOCK_WakeupFunctionType *wakeup_hook, U64 recv_packe
     struct sockaddr_in server_addr;
     server_addr.sin_family = AF_INET;
     server_addr.sin_addr.s_addr = INADDR_ANY;
+    // Rebind while the port of an earlier instance is in TIME_WAIT; without
+    // it bind() fails silently and the debugger has no IPC listener.
+    int reuse_addr = 1;
+    setsockopt(session->tcp_listen_socket, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr));
     server_addr.sin_port = htons(port);
     bind(session->tcp_listen_socket, (struct sockaddr *)&server_addr, sizeof(server_addr));
     listen(session->tcp_listen_socket, SOMAXCONN);
