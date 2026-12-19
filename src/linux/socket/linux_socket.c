@@ -39,7 +39,7 @@ lnx_sock_listen_thread_entry_point(void *p)
       // rjf: accept new connection
       struct sockaddr_storage addr = {0};
       socklen_t addr_size = sizeof(addr);
-      int new_socket = LNX_RETRY_ON_EINTR(accept(session->tcp_listen_socket, (struct sockaddr *)&addr, &addr_size));
+      int new_socket = LNX_RETRY_ON_EINTR(accept4(session->tcp_listen_socket, (struct sockaddr *)&addr, &addr_size, SOCK_CLOEXEC));
       
       // rjf: unpack socket's endpoint info
       SOCK_Endpoint endpoint = {0};
@@ -255,7 +255,7 @@ lnx_sock_sender_thread_entry_point(void *p)
         }
         
         // rjf: create
-        int new_socket = socket(AF_INET, SOCK_STREAM, 0);
+        int new_socket = socket(AF_INET, SOCK_STREAM|SOCK_CLOEXEC, 0);
         connect(new_socket, (struct sockaddr *)&endpoint_sockaddr, endpoint_sockaddr_size);
         
         // rjf: allocate & store in cache
@@ -339,7 +339,7 @@ sock_init(void)
   lnx_sock_state = push_array(arena, LNX_SOCK_State, 1);
   lnx_sock_state->arena = arena;
   lnx_sock_state->u2s_ring = guarded_ring_alloc(arena, KB(256));
-  lnx_sock_state->epoll_fd = epoll_create(1);
+  lnx_sock_state->epoll_fd = epoll_create1(EPOLL_CLOEXEC);
   lnx_sock_state->listen_thread = thread_launch(lnx_sock_listen_thread_entry_point, 0);
   lnx_sock_state->sender_thread = thread_launch(lnx_sock_sender_thread_entry_point, 0);
 }
@@ -366,7 +366,7 @@ sock_session_open(U16 port, SOCK_WakeupFunctionType *wakeup_hook, U64 recv_packe
   //- rjf: set up listener
   if(port != 0)
   {
-    session->tcp_listen_socket = socket(AF_INET, SOCK_STREAM, 0);
+    session->tcp_listen_socket = socket(AF_INET, SOCK_STREAM|SOCK_CLOEXEC, 0);
     U32 ipv6only = 0;
     setsockopt(session->tcp_listen_socket, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&ipv6only, sizeof(ipv6only));
     struct sockaddr_in server_addr;
