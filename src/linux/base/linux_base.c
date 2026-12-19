@@ -734,6 +734,12 @@ process_launch(ProcessLaunchParams *params)
         Assert(close_code == 0);
       }
     }
+    // The child gets only its standard streams, not the debugger's sockets
+    // and /proc/<pid>/mem descriptors.
+    {
+      int closefrom_code = posix_spawn_file_actions_addclosefrom_np(&file_actions, STDERR_FILENO+1);
+      Assert(closefrom_code == 0);
+    }
     posix_spawnattr_t attr = {0};
     int attr_init_code = posix_spawnattr_init(&attr);
     if(attr_init_code == 0)
