@@ -330,7 +330,8 @@ lnx_dmn_module_info_from_process_module(Arena *arena, pid_t pid, int memory_fd, 
     // process' current working directory. the process' working directory may, of course,
     // change across time, and so we need to re-read it every time we encounter this
     // scenario.
-    if(path_style_from_str8(module_path) == PathStyle_Relative)
+    // (not the vDSO's name: lnx_dmn_push_event_load_module skips it by name)
+    if(path_style_from_str8(module_path) == PathStyle_Relative && !str8_match(module_path, str8_lit("linux-vdso.so.1"), 0))
     {
       char *process_cwd_path_name = (char *)str8f(scratch.arena, "/proc/%d/cwd", pid).str;
       U64 read_cap = PATH_MAX;
