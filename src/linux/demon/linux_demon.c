@@ -311,6 +311,21 @@ lnx_dmn_module_info_from_process_module(Arena *arena, pid_t pid, int memory_fd, 
     //- rjf: read module path
     String8 module_path = lnx_dmn_read_string(arena, memory_fd, name_vaddr);
     
+    //- glibc's link map names the main program "": take its path from
+    // /proc/<pid>/exe. Without this the empty name is resolved as a relative
+    // path to the process' working directory, and the debugger tries to load
+    // debug info from that directory instead of the executable.
+    if(module_path.size == 0)
+    {
+      char *exe_link = (char *)str8f(scratch.arena, "/proc/%d/exe", pid).str;
+      U8 *exe_buffer = push_array(scratch.arena, U8, PATH_MAX);
+      ssize_t exe_size = readlink(exe_link, (char *)exe_buffer, PATH_MAX);
+      if(exe_size > 0)
+      {
+        module_path = str8_copy(arena, str8(exe_buffer, (U64)exe_size));
+      }
+    }
+    
     //- rjf: if the module path is relative, we need to convert to absolute using the
     // process' current working directory. the process' working directory may, of course,
     // change across time, and so we need to re-read it every time we encounter this
