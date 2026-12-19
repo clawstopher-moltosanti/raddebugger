@@ -2,6 +2,53 @@
 // Licensed under the MIT license (https://opensource.org/license/mit/)
 
 ////////////////////////////////
+//~ Peer check for the listener
+
+// The listener has no authentication, and IPC commands can launch programs.
+// It accepts only a loopback TCP peer whose socket belongs to the user running
+// this process: /proc/net/tcp lists every local TCP socket with its owner, and
+// the peer's end of the connection is the entry whose local address is our
+// remote address and whose remote address is our local address.
+
+internal B32
+lnx_sock_peer_is_same_user(int fd)
+{
+  B32 result = 0;
+  struct sockaddr_in self = {0};
+  struct sockaddr_in peer = {0};
+  socklen_t self_size = sizeof(self);
+  socklen_t peer_size = sizeof(peer);
+  if(getsockname(fd, (struct sockaddr *)&self, &self_size) == 0 &&
+     getpeername(fd, (struct sockaddr *)&peer, &peer_size) == 0 &&
+     self.sin_family == AF_INET && peer.sin_family == AF_INET &&
+     (ntohl(peer.sin_addr.s_addr) >> 24) == 127)
+  {
+    char want_local[32] = {0};
+    char want_remote[32] = {0};
+    snprintf(want_local, sizeof(want_local), "%08X:%04X", (unsigned)peer.sin_addr.s_addr, (unsigned)ntohs(peer.sin_port));
+    snprintf(want_remote, sizeof(want_remote), "%08X:%04X", (unsigned)self.sin_addr.s_addr, (unsigned)ntohs(self.sin_port));
+    FILE *f = fopen("/proc/net/tcp", "r");
+    if(f != 0)
+    {
+      char line[512];
+      while(fgets(line, sizeof(line), f))
+      {
+        char local[64], remote[64];
+        unsigned uid = 0;
+        if(sscanf(line, " %*d: %63s %63s %*x %*s %*s %*s %u", local, remote, &uid) == 3 &&
+           strcmp(local, want_local) == 0 && strcmp(remote, want_remote) == 0)
+        {
+          result = (uid == (unsigned)getuid());
+          break;
+        }
+      }
+      fclose(f);
+    }
+  }
+  return result;
+}
+
+////////////////////////////////
 //~ rjf: Listener Thread
 
 internal void
@@ -40,6 +87,15 @@ lnx_sock_listen_thread_entry_point(void *p)
       struct sockaddr_storage addr = {0};
       socklen_t addr_size = sizeof(addr);
       int new_socket = LNX_RETRY_ON_EINTR(accept4(session->tcp_listen_socket, (struct sockaddr *)&addr, &addr_size, SOCK_CLOEXEC));
+      if(new_socket < 0)
+      {
+        continue;
+      }
+      if(!lnx_sock_peer_is_same_user(new_socket))
+      {
+        close(new_socket);
+        continue;
+      }
       
       // rjf: unpack socket's endpoint info
       SOCK_Endpoint endpoint = {0};
@@ -371,11 +427,12 @@ sock_session_open(U16 port, SOCK_WakeupFunctionType *wakeup_hook, U64 recv_packe
     setsockopt(session->tcp_listen_socket, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&ipv6only, sizeof(ipv6only));
     struct sockaddr_in server_addr;
     server_addr.sin_family = AF_INET;
-    server_addr.sin_addr.s_addr = INADDR_ANY;
     // Rebind while the port of an earlier instance is in TIME_WAIT; without
     // it bind() fails silently and the debugger has no IPC listener.
     int reuse_addr = 1;
     setsockopt(session->tcp_listen_socket, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr));
+    // Loopback only: upstream listens on every interface.
+    server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     server_addr.sin_port = htons(port);
     bind(session->tcp_listen_socket, (struct sockaddr *)&server_addr, sizeof(server_addr));
     listen(session->tcp_listen_socket, SOMAXCONN);

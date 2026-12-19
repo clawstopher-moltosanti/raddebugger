@@ -11,6 +11,8 @@
 #include <sys/epoll.h>
 #include <netinet/in.h>
 #include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
 
 ////////////////////////////////
 //~ rjf: Implementation Types
