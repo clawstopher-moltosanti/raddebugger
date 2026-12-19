@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/epoll.h>
 #include <netinet/in.h>
+#include <errno.h>
 
 ////////////////////////////////
 //~ rjf: Implementation Types

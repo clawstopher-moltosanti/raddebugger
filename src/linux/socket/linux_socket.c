@@ -137,11 +137,16 @@ lnx_sock_listen_thread_entry_point(void *p)
       }
       
       // rjf: error -> socket was disconnected
-      if(recv_result <= 0) RWMutexScope(stripe->rw_mutex, 1)
+      //
+      // Not on EAGAIN: the socket is still open. Remove it from epoll before
+      // closing it: epoll watches the open file, not the fd number, so if
+      // the file is still open elsewhere the event keeps firing and the fd
+      // number (already reused) gets closed again and again.
+      if(recv_result == 0 || (recv_result < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) RWMutexScope(stripe->rw_mutex, 1)
       {
-        close(con->socket);
         struct epoll_event evt = {0}; // NOTE(rjf): required on Linux pre-2.6.9
         LNX_RETRY_ON_EINTR(epoll_ctl(lnx_sock_state->epoll_fd, EPOLL_CTL_DEL, con->socket, &evt));
+        close(con->socket);
         DLLRemove(slot->first, slot->last, con);
         con->next = stripe->free;
         stripe->free = con;
@@ -300,6 +305,8 @@ lnx_sock_sender_thread_entry_point(void *p)
         {
           if(sock_endpoint_match(c->endpoint, endpoint) && c->protocol == protocol)
           {
+            struct epoll_event evt = {0};
+            LNX_RETRY_ON_EINTR(epoll_ctl(lnx_sock_state->epoll_fd, EPOLL_CTL_DEL, c->socket, &evt));
             close(c->socket);
             DLLRemove(slot->first, slot->last, c);
             c->next = stripe->free;
