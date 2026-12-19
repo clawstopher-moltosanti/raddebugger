@@ -620,8 +620,10 @@ lnx_dmn_process_ctx_clone(LNX_DMN_Process *new_owner, LNX_DMN_ProcessCtx *ctx)
   result->probes = push_array(result->arena, LNX_DMN_Probe *, LNX_DMN_ProbeKind_COUNT);
   for EachNonZeroEnumVal(LNX_DMN_ProbeKind, k)
   {
-    LNX_DMN_Probe *dst = result->probes[k];
     LNX_DMN_Probe *src = ctx->probes[k];
+    if(src == 0) { continue; }
+    LNX_DMN_Probe *dst = push_array(result->arena, LNX_DMN_Probe, 1);
+    result->probes[k] = dst;
     dst->provider    = str8_copy(result->arena, src->provider);
     dst->name        = str8_copy(result->arena, src->name);
     dst->args_string = str8_copy(result->arena, src->args_string);
